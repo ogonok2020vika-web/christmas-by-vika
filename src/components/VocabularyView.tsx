@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, ArrowRight, RotateCw, Shuffle, Volume2 } from 'lucide-react';
 import { VOCABULARY_ITEMS } from '../data/quizData';
 import { VocabularyItem } from '../types/quiz';
-import { speakEnglish } from '../utils/audio';
+import { speakEnglish, stopSpeaking } from '../utils/audio';
 import { HolidayIllustration } from './HolidayIllustrations';
 
 type CategoryFilter = 'All' | VocabularyItem['category'];
@@ -22,25 +22,37 @@ export function VocabularyView() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
 
+  useEffect(() => {
+    return () => {
+      stopSpeaking();
+    };
+  }, []);
+
   const deck = useMemo(() => {
     const base =
       category === 'All'
         ? VOCABULARY_ITEMS
         : VOCABULARY_ITEMS.filter((item) => item.category === category);
     if (!shuffledOrder) return base;
-    return [...base].sort((a, b) => shuffledOrder.indexOf(a.id) - shuffledOrder.indexOf(b.id));
+    return [...base].sort((a, b) => {
+      const idxA = shuffledOrder.indexOf(a.id);
+      const idxB = shuffledOrder.indexOf(b.id);
+      return (idxA === -1 ? Number.MAX_SAFE_INTEGER : idxA) - (idxB === -1 ? Number.MAX_SAFE_INTEGER : idxB);
+    });
   }, [category, shuffledOrder]);
 
   const safeIndex = deck.length > 0 ? Math.min(activeIndex, deck.length - 1) : 0;
   const activeCard = deck[safeIndex];
 
   const handleCategoryChange = (next: CategoryFilter) => {
+    stopSpeaking();
     setCategory(next);
     setActiveIndex(0);
     setFlipped(false);
   };
 
   const handleShuffle = () => {
+    stopSpeaking();
     const ids = VOCABULARY_ITEMS.map((item) => item.id);
     for (let i = ids.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -52,11 +64,15 @@ export function VocabularyView() {
   };
 
   const handlePrev = () => {
+    if (deck.length === 0) return;
+    stopSpeaking();
     setFlipped(false);
     setActiveIndex((prev) => (prev === 0 ? deck.length - 1 : prev - 1));
   };
 
   const handleNext = () => {
+    if (deck.length === 0) return;
+    stopSpeaking();
     setFlipped(false);
     setActiveIndex((prev) => (prev + 1) % deck.length);
   };
@@ -101,26 +117,34 @@ export function VocabularyView() {
         ))}
       </div>
 
-      {/* Interactive 3D Flashcard Stage */}
+      {/* Interactive 3D Flashcard Stage (no nested interactive elements) */}
       {activeCard && (
         <section className="max-w-2xl mx-auto mb-14">
-          <div className="perspective-1000">
-            <button
-              type="button"
-              onClick={() => setFlipped((f) => !f)}
-              aria-label={`Flashcard for ${activeCard.termEn}. Click to flip for translation.`}
-              className={`relative w-full h-[360px] sm:h-[380px] text-left cursor-pointer transition-transform duration-500 transform-style-3d focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-pine)] rounded-2xl ${
+          <div className="perspective-1000 overflow-x-clip">
+            <div
+              className={`relative w-full h-[370px] sm:h-[380px] transition-transform duration-500 transform-style-3d ${
                 flipped ? 'rotate-y-180' : ''
               }`}
             >
               {/* Front Face */}
-              <div className="absolute inset-0 backface-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12">
-                <div className="sm:col-span-6 h-48 sm:h-full bg-[#f4f1ea] border-b sm:border-b-0 sm:border-r border-[var(--border-hairline)]">
+              <div
+                aria-hidden={flipped}
+                className={`absolute inset-0 backface-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 ${
+                  flipped ? 'pointer-events-none' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  tabIndex={flipped ? -1 : 0}
+                  onClick={() => setFlipped(true)}
+                  aria-label={`Flip flashcard for ${activeCard.termEn} to see Russian translation`}
+                  className="sm:col-span-6 h-48 sm:h-full bg-[#f4f1ea] border-b sm:border-b-0 sm:border-r border-[var(--border-hairline)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-pine)]"
+                >
                   <HolidayIllustration
                     visualKey={activeCard.visualKey}
                     alt={activeCard.termEn}
                   />
-                </div>
+                </button>
                 <div className="sm:col-span-6 p-6 sm:p-8 flex flex-col justify-between">
                   <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
                     <span>{activeCard.category}</span>
@@ -129,51 +153,61 @@ export function VocabularyView() {
                     </span>
                   </div>
 
-                  <div>
+                  <button
+                    type="button"
+                    tabIndex={flipped ? -1 : 0}
+                    onClick={() => setFlipped(true)}
+                    className="text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-pine)] rounded-lg"
+                  >
                     <h2 className="font-display text-3xl font-semibold text-[var(--text-primary)]">
                       {activeCard.termEn}
                     </h2>
                     <p className="font-mono-nums text-sm text-[var(--text-muted)] mt-2">
                       {activeCard.phonetic}
                     </p>
-                  </div>
+                  </button>
 
                   <div className="flex items-center justify-between gap-2 pt-3 border-t border-[var(--border-hairline)]">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-pine)]">
+                    <button
+                      type="button"
+                      tabIndex={flipped ? -1 : 0}
+                      onClick={() => setFlipped(true)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--accent-pine)] hover:underline cursor-pointer"
+                    >
                       <RotateCw className="w-3.5 h-3.5" />
-                      Tap card to flip
-                    </span>
-                    <span
-                      role="button"
-                      tabIndex={0}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        speakEnglish(activeCard.termEn);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          speakEnglish(activeCard.termEn);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-pine)] hover:text-[var(--accent-pine)]"
+                      Flip card
+                    </button>
+                    <button
+                      type="button"
+                      tabIndex={flipped ? -1 : 0}
+                      onClick={() => speakEnglish(activeCard.termEn)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent-pine)] hover:text-[var(--accent-pine)] cursor-pointer"
                     >
                       <Volume2 className="w-3.5 h-3.5" />
                       Listen
-                    </span>
+                    </button>
                   </div>
                 </div>
               </div>
 
               {/* Back Face */}
-              <div className="absolute inset-0 backface-hidden rotate-y-180 bg-[var(--accent-pine)] text-white rounded-2xl p-8 flex flex-col justify-between">
+              <div
+                aria-hidden={!flipped}
+                className={`absolute inset-0 backface-hidden rotate-y-180 bg-[var(--accent-pine)] text-white rounded-2xl p-8 flex flex-col justify-between ${
+                  !flipped ? 'pointer-events-none' : ''
+                }`}
+              >
                 <div className="flex items-center justify-between text-xs text-white/75">
                   <span>Russian Translation</span>
                   <span className="font-mono-nums">Question #{activeCard.questionNumber}</span>
                 </div>
 
-                <div className="space-y-4">
+                <button
+                  type="button"
+                  tabIndex={flipped ? 0 : -1}
+                  onClick={() => setFlipped(false)}
+                  className="text-left space-y-4 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 rounded-lg"
+                >
                   <div>
                     <p className="text-sm text-white/75">{activeCard.termEn}</p>
                     <h2 className="font-display text-3xl sm:text-4xl font-semibold mt-1">
@@ -187,35 +221,30 @@ export function VocabularyView() {
                     </p>
                     <p className="text-sm text-white/80">{activeCard.exampleRu}</p>
                   </div>
-                </div>
+                </button>
 
                 <div className="flex items-center justify-between text-xs text-white/80">
-                  <span className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    tabIndex={flipped ? 0 : -1}
+                    onClick={() => setFlipped(false)}
+                    className="inline-flex items-center gap-1.5 hover:text-white cursor-pointer"
+                  >
                     <RotateCw className="w-3.5 h-3.5" />
-                    Tap to flip back
-                  </span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      speakEnglish(activeCard.exampleEn);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        speakEnglish(activeCard.exampleEn);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold"
+                    Flip back
+                  </button>
+                  <button
+                    type="button"
+                    tabIndex={flipped ? 0 : -1}
+                    onClick={() => speakEnglish(activeCard.exampleEn)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-semibold cursor-pointer"
                   >
                     <Volume2 className="w-3.5 h-3.5" />
                     Read Example
-                  </span>
+                  </button>
                 </div>
               </div>
-            </button>
+            </div>
           </div>
 
           {/* Deck Controls */}
@@ -245,7 +274,7 @@ export function VocabularyView() {
         </section>
       )}
 
-      {/* Browsable Reference Grid of all filtered terms */}
+      {/* Browsable Reference Grid (no nested interactive elements) */}
       <section className="pt-8 border-t border-[var(--border-hairline)]">
         <h2 className="font-display text-2xl font-semibold text-[var(--text-primary)] mb-5">
           Word List ({deck.length})
@@ -253,56 +282,60 @@ export function VocabularyView() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {deck.map((item, idx) => (
-            <button
+            <article
               key={item.id}
-              type="button"
-              onClick={() => {
-                setActiveIndex(idx);
-                setFlipped(false);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className={`text-left bg-[var(--bg-surface)] border rounded-xl overflow-hidden transition-colors cursor-pointer ${
+              className={`bg-[var(--bg-surface)] border rounded-xl overflow-hidden transition-colors flex flex-col ${
                 idx === safeIndex
                   ? 'border-[var(--accent-pine)]'
                   : 'border-[var(--border-hairline)] hover:border-[var(--border-strong)]'
               }`}
             >
-              <div className="h-32 bg-[#f4f1ea] border-b border-[var(--border-hairline)]">
+              <button
+                type="button"
+                onClick={() => {
+                  stopSpeaking();
+                  setActiveIndex(idx);
+                  setFlipped(false);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                aria-label={`Select flashcard for ${item.termEn}`}
+                className="h-32 w-full bg-[#f4f1ea] border-b border-[var(--border-hairline)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-pine)]"
+              >
                 <HolidayIllustration visualKey={item.visualKey} alt={item.termEn} />
-              </div>
-              <div className="p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-display text-base font-semibold text-[var(--text-primary)] truncate">
+              </button>
+
+              <div className="p-3.5 flex items-start justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeaking();
+                    setActiveIndex(idx);
+                    setFlipped(false);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  className="text-left min-w-0 flex-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-pine)] rounded"
+                >
+                  <div className="font-display text-base font-semibold text-[var(--text-primary)] truncate">
                     {item.termEn}
-                  </span>
-                  <span
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Pronounce ${item.termEn}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      speakEnglish(item.termEn);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        speakEnglish(item.termEn);
-                      }
-                    }}
-                    className="p-1 text-[var(--text-muted)] hover:text-[var(--accent-pine)] rounded"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
-                  {item.translationRu}
-                </p>
-                <p className="font-mono-nums text-[11px] text-[var(--text-muted)] mt-1">
-                  {item.phonetic}
-                </p>
+                  </div>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 truncate">
+                    {item.translationRu}
+                  </p>
+                  <p className="font-mono-nums text-[11px] text-[var(--text-muted)] mt-1">
+                    {item.phonetic}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  aria-label={`Pronounce ${item.termEn}`}
+                  onClick={() => speakEnglish(item.termEn)}
+                  className="p-1.5 text-[var(--text-muted)] hover:text-[var(--accent-pine)] hover:bg-[var(--bg-pine-soft)] rounded-lg transition-colors shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-pine)]"
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                </button>
               </div>
-            </button>
+            </article>
           ))}
         </div>
       </section>

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { QuizView } from './components/QuizView';
 import { ResultsView } from './components/ResultsView';
 import { SnowCanvas } from './components/SnowCanvas';
@@ -23,6 +23,7 @@ import {
   playCompleteFanfare,
   playCorrectChime,
   playIncorrectTone,
+  stopSpeaking,
 } from './utils/audio';
 
 const STORAGE_STATS_KEY = 'christmas-quiz-stats-v1';
@@ -46,14 +47,73 @@ const DEFAULT_SETTINGS: QuizSettings = {
   snowEnabled: true,
 };
 
-function loadFromStorage<T>(key: string, fallback: T): T {
-  if (typeof window === 'undefined') return fallback;
+const VALID_MODES: QuizMode[] = ['all', 'part1', 'part2', 'missed'];
+const VALID_QUESTION_IDS = new Set(QUIZ_QUESTIONS.map((q) => q.id));
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function loadSettings(): QuizSettings {
+  if (typeof window === 'undefined') return DEFAULT_SETTINGS;
   try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return { ...fallback, ...JSON.parse(raw) };
+    const raw = window.localStorage.getItem(STORAGE_SETTINGS_KEY);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return DEFAULT_SETTINGS;
+
+    const mode =
+      typeof parsed.mode === 'string' && VALID_MODES.includes(parsed.mode as QuizMode)
+        ? (parsed.mode as QuizMode)
+        : DEFAULT_SETTINGS.mode;
+    const revealMode =
+      parsed.revealMode === 'always-show' || parsed.revealMode === 'after-answer'
+        ? parsed.revealMode
+        : DEFAULT_SETTINGS.revealMode;
+
+    return {
+      mode,
+      revealMode,
+      shuffle: typeof parsed.shuffle === 'boolean' ? parsed.shuffle : DEFAULT_SETTINGS.shuffle,
+      soundEnabled:
+        typeof parsed.soundEnabled === 'boolean'
+          ? parsed.soundEnabled
+          : DEFAULT_SETTINGS.soundEnabled,
+      snowEnabled:
+        typeof parsed.snowEnabled === 'boolean'
+          ? parsed.snowEnabled
+          : DEFAULT_SETTINGS.snowEnabled,
+    };
   } catch {
-    return fallback;
+    return DEFAULT_SETTINGS;
+  }
+}
+
+function loadStats(): SavedStats {
+  if (typeof window === 'undefined') return DEFAULT_STATS;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_STATS_KEY);
+    if (!raw) return DEFAULT_STATS;
+    const parsed: unknown = JSON.parse(raw);
+    if (!isPlainObject(parsed)) return DEFAULT_STATS;
+
+    const lastMissedIds = Array.isArray(parsed.lastMissedIds)
+      ? parsed.lastMissedIds.filter(
+          (id): id is number => typeof id === 'number' && VALID_QUESTION_IDS.has(id)
+        )
+      : [];
+
+    return {
+      bestScoreAll: typeof parsed.bestScoreAll === 'number' ? parsed.bestScoreAll : null,
+      bestPercentAll: typeof parsed.bestPercentAll === 'number' ? parsed.bestPercentAll : null,
+      totalCompleted: typeof parsed.totalCompleted === 'number' ? parsed.totalCompleted : 0,
+      lastScore: typeof parsed.lastScore === 'number' ? parsed.lastScore : null,
+      lastTotal: typeof parsed.lastTotal === 'number' ? parsed.lastTotal : null,
+      lastDate: typeof parsed.lastDate === 'string' ? parsed.lastDate : null,
+      lastMissedIds,
+    };
+  } catch {
+    return DEFAULT_STATS;
   }
 }
 
@@ -87,13 +147,10 @@ function buildQuestionList(
 
 export default function App() {
   const [view, setView] = useState<AppView>('home');
-  const [settings, setSettings] = useState<QuizSettings>(() =>
-    loadFromStorage(STORAGE_SETTINGS_KEY, DEFAULT_SETTINGS)
-  );
-  const [stats, setStats] = useState<SavedStats>(() =>
-    loadFromStorage(STORAGE_STATS_KEY, DEFAULT_STATS)
-  );
+  const [settings, setSettings] = useState<QuizSettings>(loadSettings);
+  const [stats, setStats] = useState<SavedStats>(loadStats);
 
+  const [sessionId, setSessionId] = useState(0);
   const [sessionMode, setSessionMode] = useState<QuizMode>('all');
   const [sessionQuestions, setSessionQuestions] = useState<QuizQuestion[]>(() =>
     buildQuestionList('all', false)
@@ -103,6 +160,9 @@ export default function App() {
   const [streak, setStreak] = useState(0);
   const [startedAt, setStartedAt] = useState<number>(() => Date.now());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Guard against double-click / double-keypress race conditions before re-render
+  const answeredIdsRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     try {
@@ -126,12 +186,15 @@ export default function App() {
 
   const startQuiz = useCallback(
     (overrideMode?: QuizMode, customMissedIds?: number[]) => {
+      stopSpeaking();
       const modeToUse = overrideMode ?? (settings.mode === 'missed' ? 'all' : settings.mode);
       const missedPool = customMissedIds ?? stats.lastMissedIds;
       const effectiveMode: QuizMode =
         modeToUse === 'missed' && missedPool.length === 0 ? 'all' : modeToUse;
 
       const list = buildQuestionList(effectiveMode, settings.shuffle, missedPool);
+      answeredIdsRef.current = new Set();
+      setSessionId((id) => id + 1);
       setSessionMode(effectiveMode);
       setSessionQuestions(list);
       setCurrentIndex(0);
@@ -147,25 +210,29 @@ export default function App() {
 
   const handleNavigate = useCallback(
     (nextView: AppView) => {
+      stopSpeaking();
       if (nextView === 'quiz' && view !== 'quiz') {
-        if (Object.keys(answers).length === 0 && view === 'home') {
-          startQuiz(settings.mode === 'missed' ? 'all' : settings.mode);
-          return;
-        }
-        if (view === 'results') {
-          startQuiz('all');
+        const desiredMode = settings.mode === 'missed' ? 'all' : settings.mode;
+        const hasActiveSession =
+          Object.keys(answers).length > 0 &&
+          view !== 'results' &&
+          sessionMode === desiredMode;
+        if (!hasActiveSession) {
+          startQuiz(desiredMode);
           return;
         }
       }
       setView(nextView);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [view, answers, settings.mode, startQuiz]
+    [view, answers, settings.mode, sessionMode, startQuiz]
   );
 
   const handleSelectOption = useCallback(
     (question: QuizQuestion, optionId: string, usedHint: boolean) => {
-      if (answers[question.id]) return;
+      if (answeredIdsRef.current.has(question.id)) return;
+      answeredIdsRef.current.add(question.id);
+
       const isCorrect = optionId === question.correctOptionId;
 
       setAnswers((prev) => ({
@@ -186,10 +253,13 @@ export default function App() {
         playIncorrectTone(settings.soundEnabled);
       }
     },
-    [answers, settings.soundEnabled]
+    [settings.soundEnabled]
   );
 
   const handleFinish = useCallback(() => {
+    if (view !== 'quiz') return;
+    stopSpeaking();
+
     const durationSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
     setElapsedSeconds(durationSec);
 
@@ -227,10 +297,10 @@ export default function App() {
     playCompleteFanfare(settings.soundEnabled, percent);
     setView('results');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [startedAt, sessionQuestions, answers, sessionMode, settings.soundEnabled]);
+  }, [view, startedAt, sessionQuestions, answers, sessionMode, settings.soundEnabled]);
 
   return (
-    <div className="relative min-h-screen flex flex-col text-[var(--text-primary)]">
+    <div className="relative min-h-screen flex flex-col text-[var(--text-primary)] overflow-x-clip">
       <SnowCanvas enabled={settings.snowEnabled} />
 
       <TopBar
@@ -252,6 +322,7 @@ export default function App() {
 
         {view === 'quiz' && (
           <QuizView
+            key={sessionId}
             questions={sessionQuestions}
             currentIndex={currentIndex}
             answers={answers}

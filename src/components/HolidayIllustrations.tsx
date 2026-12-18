@@ -22,8 +22,9 @@ interface HolidayIllustrationProps {
 }
 
 export function HolidayIllustration({ visualKey, alt, className = '' }: HolidayIllustrationProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const src = GENERATED_IMAGES[visualKey];
+  const imgFailed = Boolean(src && failedSrc === src);
 
   if (src && !imgFailed) {
     return (
@@ -32,7 +33,7 @@ export function HolidayIllustration({ visualKey, alt, className = '' }: HolidayI
           src={src}
           alt={alt}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedSrc(src)}
           className={`w-full h-full object-cover ${OBJECT_POSITIONS[visualKey] ?? 'object-center'}`}
         />
       </div>

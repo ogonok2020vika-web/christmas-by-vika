@@ -28,19 +28,23 @@ function playTone(
   volume: number,
   type: OscillatorType = 'sine'
 ) {
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(frequency, ctx.currentTime + startOffset);
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(frequency, ctx.currentTime + startOffset);
 
-  gain.gain.setValueAtTime(0.0001, ctx.currentTime + startOffset);
-  gain.gain.exponentialRampToValueAtTime(volume, ctx.currentTime + startOffset + 0.02);
-  gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + startOffset + duration);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime + startOffset);
+    gain.gain.exponentialRampToValueAtTime(volume, ctx.currentTime + startOffset + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + startOffset + duration);
 
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(ctx.currentTime + startOffset);
-  osc.stop(ctx.currentTime + startOffset + duration + 0.02);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime + startOffset);
+    osc.stop(ctx.currentTime + startOffset + duration + 0.02);
+  } catch {
+    // Ignore audio playback errors in restricted environments
+  }
 }
 
 export function playCorrectChime(enabled: boolean): void {
@@ -73,8 +77,18 @@ export function playCompleteFanfare(enabled: boolean, percent: number): void {
   });
 }
 
-export function speakEnglish(text: string): boolean {
+export function stopSpeaking(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // Ignore cancellation errors
+  }
+}
+
+export function speakEnglish(text: string, onDone?: () => void): boolean {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onDone?.();
     return false;
   }
   try {
@@ -93,9 +107,21 @@ export function speakEnglish(text: string): boolean {
       utterance.voice = preferred;
     }
 
+    if (onDone) {
+      let finished = false;
+      const doneOnce = () => {
+        if (finished) return;
+        finished = true;
+        onDone();
+      };
+      utterance.onend = doneOnce;
+      utterance.onerror = doneOnce;
+    }
+
     window.speechSynthesis.speak(utterance);
     return true;
   } catch {
+    onDone?.();
     return false;
   }
 }

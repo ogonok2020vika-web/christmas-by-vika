@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { QuizQuestion, QuizSettings, UserAnswerRecord } from '../types/quiz';
-import { speakEnglish } from '../utils/audio';
+import { speakEnglish, stopSpeaking } from '../utils/audio';
 import { HolidayIllustration } from './HolidayIllustrations';
 
 interface QuizViewProps {
@@ -48,6 +48,14 @@ export function QuizView({
   const answer = question ? answers[question.id] : undefined;
   const [hintRevealedMap, setHintRevealedMap] = useState<Record<number, boolean>>({});
   const [speaking, setSpeaking] = useState(false);
+  const speakTimerRef = useRef<number | null>(null);
+
+  const clearSpeakTimer = () => {
+    if (speakTimerRef.current !== null) {
+      window.clearTimeout(speakTimerRef.current);
+      speakTimerRef.current = null;
+    }
+  };
 
   const isAnswered = Boolean(answer);
   const showPicture =
@@ -64,14 +72,30 @@ export function QuizView({
   const allAnswered = answeredCount === questions.length;
 
   useEffect(() => {
-    // Reset speaking indicator when question changes
+    // Stop any previous utterance and reset speaking indicator on question change
+    clearSpeakTimer();
+    stopSpeaking();
     setSpeaking(false);
   }, [currentIndex]);
 
   useEffect(() => {
+    return () => {
+      clearSpeakTimer();
+      stopSpeaking();
+    };
+  }, []);
+
+  useEffect(() => {
     if (!question) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
+        return;
+      }
       const key = e.key.toLowerCase();
 
       if (!isAnswered) {
@@ -131,13 +155,19 @@ export function QuizView({
   if (!question) return null;
 
   const handleSpeak = () => {
+    clearSpeakTimer();
     setSpeaking(true);
-    const ok = speakEnglish(question.speechText);
-    if (!ok) {
+    const finishSpeaking = () => {
+      clearSpeakTimer();
       setSpeaking(false);
+    };
+    const ok = speakEnglish(question.speechText, finishSpeaking);
+    if (!ok) {
+      finishSpeaking();
       return;
     }
-    window.setTimeout(() => setSpeaking(false), 1100);
+    // Fallback timeout in case a browser never fires utterance.onend
+    speakTimerRef.current = window.setTimeout(finishSpeaking, 3500);
   };
 
   const handleRevealHint = () => {
