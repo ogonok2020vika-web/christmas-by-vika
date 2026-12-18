@@ -1,0 +1,6 @@
+{
+  "name": "Christmas Vocabulary Quiz",
+  "description": "An interactive bilingual English-Russian Christmas vocabulary quiz with 20 questions, flashcards, audio pronunciation, and illustrated storybook artwork.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
